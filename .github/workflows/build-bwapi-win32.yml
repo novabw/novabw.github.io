@@ -1,0 +1,99 @@
+name: Build BWAPI 4.4.0 Win32 Nova.dll (SSCAIT / BASIL)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+    paths:
+      - "bwapi_bot/**"
+      - ".github/workflows/build-bwapi-win32.yml"
+
+jobs:
+  build-win32:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download official BWAPI 4.4.0 and ONNX Runtime 1.21.0 (win-x86)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path deps_win32 | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/bwapi/bwapi/releases/download/v4.4.0/BWAPI.7z" -OutFile "deps_win32/BWAPI.7z"
+          7z x -y -odeps_win32/bwapi deps_win32/BWAPI.7z | Out-Null
+          if (!(Test-Path "deps_win32/bwapi/Release_Binary/Starcraft/bwapi-data/BWAPI.dll")) {
+            throw "BWAPI.dll not found after extracting BWAPI.7z"
+          }
+
+          Invoke-WebRequest -Uri "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.21.0/microsoft.ml.onnxruntime.1.21.0.nupkg" -OutFile "deps_win32/ort.zip"
+          Expand-Archive -Path "deps_win32/ort.zip" -DestinationPath "deps_win32/ort" -Force
+          if (!(Test-Path "deps_win32/ort/runtimes/win-x86/native/onnxruntime.dll")) {
+            throw "win-x86 onnxruntime.dll not found"
+          }
+
+      - name: Configure and build Win32 MSVC Nova.dll
+        shell: pwsh
+        run: |
+          cmake -S bwapi_bot -B build_win32 -G "Visual Studio 17 2022" -A Win32 `
+            -DBWAPI_ROOT="$PWD/deps_win32/bwapi/Release_Binary" `
+            -DORT_INCLUDE_DIR="$PWD/deps_win32/ort/build/native/include"
+          cmake --build build_win32 --config Release --parallel
+
+      - name: Inspect PE headers, exports, and DLL dependencies
+        shell: pwsh
+        run: |
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Recurse -Filter "dumpbin.exe" | Where-Object { $_.FullName -match "Hostx64\\x86|Hostx64\\x64" } | Select-Object -First 1 -ExpandProperty FullName
+          Write-Host "Using dumpbin: $dumpbin"
+          & $dumpbin /headers build_win32\Release\Nova.dll | Select-String -Pattern "machine"
+          Write-Host "=== EXPORTS ==="
+          & $dumpbin /exports build_win32\Release\Nova.dll
+          Write-Host "=== DEPENDENTS ==="
+          & $dumpbin /dependents build_win32\Release\Nova.dll
+
+      - name: Stage SSCAIT layout and run Win32 smoke test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path stage/Starcraft/bwapi-data/AI | Out-Null
+          Copy-Item "build_win32/Release/Nova.dll" "stage/Starcraft/bwapi-data/AI/Nova.dll"
+          Copy-Item "deps_win32/bwapi/Release_Binary/Starcraft/bwapi-data/BWAPI.dll" "stage/Starcraft/bwapi-data/AI/BWAPI.dll"
+          Copy-Item "deps_win32/ort/runtimes/win-x86/native/onnxruntime.dll" "stage/Starcraft/bwapi-data/AI/onnxruntime.dll"
+          Copy-Item "web/models/nova_v9_s49c.onnx" "stage/Starcraft/bwapi-data/AI/nova_v9_s49c.onnx"
+          Copy-Item "bwapi_bot/README.txt" "stage/Starcraft/bwapi-data/AI/README.txt"
+
+          # Run verify_win32.exe from Starcraft/ simulating StarCraft.exe CWD
+          $verifyExe = (Resolve-Path "build_win32/Release/verify_win32.exe").Path
+          Push-Location "stage/Starcraft"
+          try {
+            & $verifyExe "bwapi-data\AI\Nova.dll" "bwapi-data\AI\onnxruntime.dll" "bwapi-data\AI\nova_v9_s49c.onnx"
+            if ($LASTEXITCODE -ne 0) { throw "verify_win32.exe failed with exit code $LASTEXITCODE" }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Package SSCAIT / BASIL binary and source zips
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "stage/Starcraft/bwapi-data/AI/*" -DestinationPath "dist/Nova_SSCAIT_binary.zip" -CompressionLevel Optimal -Force
+
+          New-Item -ItemType Directory -Force -Path stage_src/bwapi_bot, stage_src/nova | Out-Null
+          Copy-Item "bwapi_bot/*" "stage_src/bwapi_bot/"
+          Copy-Item "nova/*.py" "stage_src/nova/"
+          Compress-Archive -Path "stage_src/*" -DestinationPath "dist/Nova_SSCAIT_source.zip" -CompressionLevel Optimal -Force
+
+          Get-ChildItem dist/*.zip | Format-Table Name, Length
+          foreach ($f in Get-ChildItem dist/*.zip) {
+            if ($f.Length -gt 104857600) {
+              throw "$($f.Name) exceeds SSCAIT 100 MB limit ($($f.Length) bytes)"
+            }
+          }
+
+      - name: Upload SSCAIT packages artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-sscait-packages
+          path: |
+            dist/Nova_SSCAIT_binary.zip
+            dist/Nova_SSCAIT_source.zip
+          retention-days: 30
