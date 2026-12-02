@@ -1,0 +1,56 @@
+name: Deploy to GitHub Pages
+
+# Builds openbw.wasm (OpenBW UI + native Nova v9 bridge) with WASI SDK and
+# publishes the static web/ demo (including models/nova_v9_s49c.onnx and maps/)
+# to GitHub Pages. No Blizzard game data is hosted — the browser fetches MPQs
+# client-side on first run and caches them in IndexedDB.
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch WASI SDK
+        run: |
+          curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-33/wasi-sdk-33.0-x86_64-linux.tar.gz | tar xz
+          echo "WASI_SDK=$PWD/wasi-sdk-33.0-x86_64-linux" >> "$GITHUB_ENV"
+
+      - name: Build openbw.wasm (with native Nova v9 bridge)
+        run: bash web/build-wasm.sh
+
+      - name: Assemble site
+        run: |
+          mkdir -p _site/maps _site/models
+          cp web/index.html web/openbw.js web/nova-worker.js web/net.js web/openbw.wasm _site/
+          cp web/maps/*.scx _site/maps/
+          cp web/models/nova_v9_s49c.onnx _site/models/
+          sed -i "s/__BUILD__/${GITHUB_SHA::12}/g" _site/index.html _site/openbw.js
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

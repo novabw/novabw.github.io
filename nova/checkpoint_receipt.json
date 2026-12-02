@@ -1,0 +1,373 @@
+{
+  "conserved_at_utc": "2026-12-02T09:39:30.181082+00:00",
+  "run_name": "s49c_v9_fullbw_oumu_all9",
+  "checkpoint_primary": "build/nova_runs/s49c_v9_fullbw_oumu_all9/policy_u3000.pt",
+  "checkpoint_backup": "nova/checkpoints/nova_v9_s49c_u3000.pt",
+  "size_bytes": 20438748,
+  "size_mib": 19.492,
+  "sha256": "c7eefc94b3db0f258b48a160d0764ed2fdcbe02a138ad217f0d8390426d16d1e",
+  "git_commit": "756516a16f479bb541557b9d0650ca97ac8edfb3",
+  "git_subject": "nova: include AB_PATROL(51) and AB_FOLLOW(52) in v9 utility ability prior (-2.0) and entropy exclusion",
+  "model": {
+    "arch": "v9",
+    "class": "NovaV9Policy",
+    "is_recurrent": true,
+    "d_model": 192,
+    "spatial_ch": 40,
+    "spatial_res": false,
+    "ent_attn_layers": 3,
+    "memory_width": 384,
+    "memory_layers": 2,
+    "num_latents": 24,
+    "variable_delay": false,
+    "policy_tensors": 201,
+    "policy_params_total": 4942515,
+    "oumu_critic_tensors": 12,
+    "oumu_critic_params": 149762,
+    "dtype": "float32",
+    "obs_dims": {
+      "GLOB_DIM": 315,
+      "ENT_DIM": 36,
+      "SPAT_CH": 23
+    },
+    "action_dims": {
+      "N_TRAIN": 38,
+      "N_ABILITY": 55
+    }
+  },
+  "training_state": {
+    "upd": 3000,
+    "total_games_s49c": 62290,
+    "elapsed_s_s49c": 38936.2,
+    "scoring": {
+      "name": "s49c_v9_fullbw_oumu_all9",
+      "w_unit_score": 0.25,
+      "unit_score_scale": 1000.0,
+      "worker_val_cap": 4400.0,
+      "worker_val_per_base": 1100.0,
+      "w_expand": 0.4,
+      "w_harvest": 0.1,
+      "w_gas_harvest": 0.08,
+      "gas_score_scale": 300.0,
+      "w_combat": 0.0,
+      "w_bldg": 0.0,
+      "w_bldg_kill": 1.2,
+      "bldg_kill_onesided": false,
+      "w_diversity": 0.05,
+      "w_idle_worker": 0.0005,
+      "w_win": 1.0,
+      "w_trunc_score": 0.0,
+      "w_draw_penalty": -1.0,
+      "dense_horizon_sec": 300.0,
+      "dense_gae_lambda": 0.95,
+      "win_horizon_sec": 1200.0,
+      "win_gae_lambda": 0.99,
+      "dense_adv_weight": 0.25,
+      "win_adv_weight": 0.75
+    },
+    "last_summary": {
+      "upd": 3000,
+      "elapsed_s": 38936.2,
+      "total_games": 62290,
+      "games_per_s": 1.6,
+      "steps_per_s": 2367.0,
+      "roll_s": 9.77,
+      "ar1_s": 0.0,
+      "h2d_s": 0.08,
+      "pre_s": 0.34,
+      "ep_s": 2.6,
+      "txw_s": 0.0,
+      "ppo_s": 3.02,
+      "w_roll_s": 8.93,
+      "w_inf_s": 8.61,
+      "w_env_s": 6.21,
+      "w_comp_s": 0.04,
+      "w_upd": 2999,
+      "pre_kl": 0.0002,
+      "behavior_kl": 0.0005,
+      "wire_mb": 23.5,
+      "max_e": 192,
+      "act_ok": 0.9979,
+      "ent": 2.442,
+      "kl": 0.0005,
+      "clip": 0.015,
+      "vd_loss": 0.0563,
+      "vw_loss": 0.01,
+      "aux_loss": 0.0,
+      "resign_n": 0,
+      "delay_pct": null,
+      "r_abs": {
+        "unit": 0.0038,
+        "harvest": 0.00048,
+        "gas": 0.0005,
+        "combat": 0.0,
+        "bldg": 0.0,
+        "bldg_kill": 0.00382,
+        "diversity": 0.00096,
+        "win": 0.00094
+      },
+      "ep": {
+        "ep_n": 23,
+        "minerals": 17178.0,
+        "gas": 4670.0,
+        "workers": 26.39,
+        "bases": 2.01,
+        "prods": 3.7,
+        "combat_val": 2962.2,
+        "unit_val": 4219.3,
+        "bldg_val": 2665.1,
+        "killed": 10564.5,
+        "bldg_killed": 1895.7,
+        "tech": 2.13,
+        "cb_types": 3.76,
+        "elim_frac": 0.913,
+        "mean_f": 29520.0
+      },
+      "by_race": {
+        "Z": {
+          "ep_seats": 6,
+          "act_ok": 1.0,
+          "idle_wk_frac": 0.008,
+          "act_pct": {
+            "NOOP": 9.0,
+            "GATHER": 11.6,
+            "TRAIN": 22.6,
+            "BUILD": 1.7,
+            "MORPH_ADDON": 0.1,
+            "RESEARCH_UPG": 0.9,
+            "MOVE": 21.9,
+            "ATTACK_MOVE": 26.6,
+            "ATTACK_UNIT": 1.7,
+            "ABILITY": 4.0
+          },
+          "minerals": 19105.0,
+          "gas": 4295.0,
+          "workers": 19.17,
+          "bases": 1.62,
+          "prods": 3.5,
+          "combat_val": 2712.0,
+          "unit_val": 3641.2,
+          "killed": 13518.7,
+          "bldg_killed": 2187.5,
+          "tech": 2.33,
+          "cb_types": 2.83,
+          "elim_frac": 1.0,
+          "nm_n": 5,
+          "nm_net": -0.2
+        },
+        "T": {
+          "ep_seats": 14,
+          "act_ok": 0.9998,
+          "idle_wk_frac": 0.011,
+          "act_pct": {
+            "NOOP": 25.9,
+            "GATHER": 12.7,
+            "TRAIN": 14.3,
+            "BUILD": 3.4,
+            "MORPH_ADDON": 0.2,
+            "RESEARCH_UPG": 0.5,
+            "MOVE": 3.1,
+            "ATTACK_MOVE": 31.4,
+            "ATTACK_UNIT": 1.6,
+            "ABILITY": 7.0
+          },
+          "minerals": 15222.0,
+          "gas": 3727.0,
+          "workers": 20.21,
+          "bases": 1.34,
+          "prods": 2.5,
+          "combat_val": 2066.2,
+          "unit_val": 3022.7,
+          "killed": 10825.1,
+          "bldg_killed": 1114.3,
+          "tech": 1.21,
+          "cb_types": 3.07,
+          "elim_frac": 0.857,
+          "nm_n": 10,
+          "nm_net": -0.3
+        },
+        "P": {
+          "ep_seats": 9,
+          "act_ok": 0.9947,
+          "idle_wk_frac": 0.01,
+          "act_pct": {
+            "NOOP": 16.9,
+            "GATHER": 20.2,
+            "TRAIN": 16.3,
+            "BUILD": 4.8,
+            "MORPH_ADDON": 0.0,
+            "RESEARCH_UPG": 0.5,
+            "MOVE": 4.3,
+            "ATTACK_MOVE": 20.4,
+            "ATTACK_UNIT": 11.0,
+            "ABILITY": 5.5
+          },
+          "minerals": 20981.0,
+          "gas": 7930.0,
+          "workers": 41.0,
+          "bases": 3.38,
+          "prods": 6.33,
+          "combat_val": 5282.8,
+          "unit_val": 7192.7,
+          "killed": 12234.9,
+          "bldg_killed": 2797.2,
+          "tech": 3.67,
+          "cb_types": 5.78,
+          "elim_frac": 1.0,
+          "nm_n": 7,
+          "nm_net": 0.714
+        }
+      },
+      "matchups": {
+        "TvP": {
+          "n": 3,
+          "w": 0,
+          "l": 3,
+          "net": -1.0
+        },
+        "TvZ": {
+          "n": 2,
+          "w": 1,
+          "l": 1,
+          "net": 0.0
+        },
+        "PvZ": {
+          "n": 1,
+          "w": 1,
+          "l": 0,
+          "net": 1.0
+        }
+      },
+      "pool": {
+        "opp_upd": -1,
+        "games_by_opp_upd": {},
+        "ep_n": 0,
+        "elim_wr": 0.0,
+        "lead_rate": 0.0
+      },
+      "oumu": {
+        "ep_n": 17,
+        "wins": 8,
+        "losses": 7,
+        "win_rate": 0.471,
+        "loss_rate": 0.412,
+        "lead_rate": 0.529,
+        "mean_f": 29990.0,
+        "matchups": {
+          "TvT": {
+            "n": 4,
+            "w": 1,
+            "l": 2,
+            "net": -0.25
+          },
+          "TvP": {
+            "n": 2,
+            "w": 1,
+            "l": 1,
+            "net": 0.0
+          },
+          "TvZ": {
+            "n": 3,
+            "w": 1,
+            "l": 1,
+            "net": 0.0
+          },
+          "PvT": {
+            "n": 2,
+            "w": 1,
+            "l": 1,
+            "net": 0.0
+          },
+          "PvP": {
+            "n": 2,
+            "w": 1,
+            "l": 1,
+            "net": 0.0
+          },
+          "PvZ": {
+            "n": 1,
+            "w": 1,
+            "l": 0,
+            "net": 1.0
+          },
+          "ZvT": {
+            "n": 2,
+            "w": 1,
+            "l": 1,
+            "net": 0.0
+          },
+          "ZvZ": {
+            "n": 1,
+            "w": 1,
+            "l": 0,
+            "net": 1.0
+          }
+        },
+        "cadences": {
+          "TvT": 60,
+          "TvP": 120,
+          "TvZ": 24,
+          "PvT": 24,
+          "PvP": 72,
+          "PvZ": 24,
+          "ZvT": 24,
+          "ZvP": 36,
+          "ZvZ": 24
+        }
+      },
+      "act_pct": {
+        "NOOP": 17.0,
+        "GATHER": 15.2,
+        "TRAIN": 17.7,
+        "BUILD": 3.4,
+        "MORPH_ADDON": 0.1,
+        "RESEARCH_UPG": 0.6,
+        "MOVE": 9.7,
+        "ATTACK_MOVE": 25.7,
+        "ATTACK_UNIT": 5.1,
+        "ABILITY": 5.5
+      },
+      "win_only": false,
+      "win_cooldown": false,
+      "elim_ema": 0.8961,
+      "dense_w": 0.25
+    },
+    "final_oumu_cadence": null,
+    "final_update_lines": [
+      "u2995 [38868.8s g=62181  1.6g/s 2367st/s r=9.7s p=3.0s wR=8.4s(i8.3/e5.2) wC=0.0s w=23MB] min=12387 gas=3927 wk=23.5 b=1.55 prd=4.3 cb=3186 uVal=4102 kill=8572 bk=1168 tech=2.23 cbT=3.19 elim=77% | ok=99.9% ent=2.48 kl=0.0007(pre=0.0002,wu=2994) G=15% T=16% B=3% A=33% RU=0.6% | oumu(100g): W=56(56.0%) L=29(29.0%) CAP=15(15.0%) lead=59.0% avg=18.7m",
+      "u3000 [38936.2s g=62290  1.6g/s 2367st/s r=9.8s p=3.0s wR=8.9s(i8.6/e6.2) wC=0.0s w=24MB] min=17178 gas=4670 wk=26.4 b=2.01 prd=3.7 cb=2962 uVal=4219 kill=10564 bk=1896 tech=2.13 cbT=3.76 elim=91% | ok=99.8% ent=2.44 kl=0.0005(pre=0.0002,wu=2999) G=15% T=18% B=3% A=31% RU=0.6% | oumu(116g): W=59(50.9%) L=46(39.7%) CAP=11(9.5%) lead=53.4% avg=18.2m"
+    ],
+    "final_metrics_keys_sample": {
+      "upd": 3000,
+      "ent": 2.442,
+      "kl": 0.0005
+    },
+    "u2501_3000_oumu_summary": {
+      "wins": 0,
+      "losses": 0,
+      "caps": 0,
+      "games": 0,
+      "win_rate": null,
+      "decisive_win_rate": null,
+      "cap_rate": null
+    }
+  },
+  "native_binaries": {
+    "build/nova/libnova_env.so": {
+      "bytes": 1685056,
+      "sha256": "e03cf3e82881920dd43eb8ceed9ef99ae3490a1c147455d72527c7375157c91b"
+    },
+    "build/nova/nova_oumu_match": {
+      "bytes": 653448,
+      "sha256": "dad184ff7f23e39430408b80bda5a0fca132e497849769a7efe8e8d83666142b"
+    },
+    "build/oumuamua-fast/nova_oumu_inproc": {
+      "bytes": 12095648,
+      "sha256": "310d37df12e20adcef3f38894dd932fdefd4200af316c30c5530ac7696948055"
+    },
+    "build/oumuamua-fast/oumu_fast_match": {
+      "bytes": 11639344,
+      "sha256": "c2ee1165b2431f991865f6226b8cf571687d30e182b79b37da9ce2026fb6fb5a"
+    }
+  }
+}
