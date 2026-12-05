@@ -51,43 +51,91 @@ jobs:
           Write-Host "=== DEPENDENTS ==="
           & $dumpbin /dependents build_win32\Release\Nova.dll
 
-      - name: Stage SSCAIT layout and run Win32 smoke test
+      - name: Stage SSCAIT / BASIL layout and run Win32 smoke test
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path stage/Starcraft/bwapi-data/AI | Out-Null
+          New-Item -ItemType Directory -Force -Path stage/Starcraft/bwapi-data/AI/lib | Out-Null
           Copy-Item "build_win32/Release/Nova.dll" "stage/Starcraft/bwapi-data/AI/Nova.dll"
           Copy-Item "deps_win32/bwapi/Release_Binary/Starcraft/bwapi-data/BWAPI.dll" "stage/Starcraft/bwapi-data/AI/BWAPI.dll"
-          Copy-Item "deps_win32/ort/runtimes/win-x86/native/onnxruntime.dll" "stage/Starcraft/bwapi-data/AI/onnxruntime.dll"
           Copy-Item "web/models/nova_v9_s49c.onnx" "stage/Starcraft/bwapi-data/AI/nova_v9_s49c.onnx"
           Copy-Item "bwapi_bot/README.txt" "stage/Starcraft/bwapi-data/AI/README.txt"
+
+          # Place helper DLLs inside AI/lib/ so AI/ has strictly ONE non-BWAPI top-level .dll
+          # (required by BASIL Scbw.kt and sc-docker scbw/player.py).
+          Copy-Item "deps_win32/ort/runtimes/win-x86/native/onnxruntime.dll" "stage/Starcraft/bwapi-data/AI/lib/onnxruntime.dll"
+
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $msvcp1 = Get-ChildItem -Path "$vsPath\VC\Redist\MSVC" -Recurse -Filter "msvcp140_1.dll" | Where-Object { $_.FullName -match "\\x86\\Microsoft\.VC14.\.CRT\\" } | Select-Object -First 1 -ExpandProperty FullName
+          if (!$msvcp1 -and (Test-Path "C:\Windows\SysWOW64\msvcp140_1.dll")) {
+            $msvcp1 = "C:\Windows\SysWOW64\msvcp140_1.dll"
+          }
+          if (!$msvcp1) {
+            throw "32-bit msvcp140_1.dll not found"
+          }
+          Write-Host "Bundling x86 msvcp140_1.dll from: $msvcp1"
+          Copy-Item $msvcp1 "stage/Starcraft/bwapi-data/AI/lib/msvcp140_1.dll"
 
           # Run verify_win32.exe from Starcraft/ simulating StarCraft.exe CWD
           $verifyExe = (Resolve-Path "build_win32/Release/verify_win32.exe").Path
           Push-Location "stage/Starcraft"
           try {
-            & $verifyExe "bwapi-data\AI\Nova.dll" "bwapi-data\AI\onnxruntime.dll" "bwapi-data\AI\nova_v9_s49c.onnx"
+            & $verifyExe "bwapi-data\AI\Nova.dll" "bwapi-data\AI\lib\onnxruntime.dll" "bwapi-data\AI\nova_v9_s49c.onnx"
             if ($LASTEXITCODE -ne 0) { throw "verify_win32.exe failed with exit code $LASTEXITCODE" }
           } finally {
             Pop-Location
           }
 
-      - name: Package SSCAIT / BASIL binary and source zips
-        shell: pwsh
+      - name: Package POSIX-clean SSCAIT / BASIL zips and assert BASIL structure rules
+        shell: bash
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "stage/Starcraft/bwapi-data/AI/*" -DestinationPath "dist/Nova_SSCAIT_binary.zip" -CompressionLevel Optimal -Force
+          python - <<'PY'
+          import os, shutil, zipfile
 
-          New-Item -ItemType Directory -Force -Path stage_src/bwapi_bot, stage_src/nova | Out-Null
-          Copy-Item "bwapi_bot/*" "stage_src/bwapi_bot/"
-          Copy-Item "nova/*.py" "stage_src/nova/"
-          Compress-Archive -Path "stage_src/*" -DestinationPath "dist/Nova_SSCAIT_source.zip" -CompressionLevel Optimal -Force
+          os.makedirs("dist", exist_ok=True)
 
-          Get-ChildItem dist/*.zip | Format-Table Name, Length
-          foreach ($f in Get-ChildItem dist/*.zip) {
-            if ($f.Length -gt 104857600) {
-              throw "$($f.Name) exceeds SSCAIT 100 MB limit ($($f.Length) bytes)"
-            }
-          }
+          def zip_dir(src_dir, dst_zip):
+              with zipfile.ZipFile(dst_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+                  for root, dirs, files in os.walk(src_dir):
+                      dirs.sort()
+                      for fn in sorted(files):
+                          full = os.path.join(root, fn)
+                          rel = os.path.relpath(full, src_dir).replace(os.sep, "/")
+                          zf.write(full, arcname=rel)
+
+          bin_zip = "dist/Nova_SSCAIT_binary.zip"
+          zip_dir("stage/Starcraft/bwapi-data/AI", bin_zip)
+
+          os.makedirs("stage_src/bwapi_bot", exist_ok=True)
+          os.makedirs("stage_src/nova", exist_ok=True)
+          for fn in os.listdir("bwapi_bot"):
+              p = os.path.join("bwapi_bot", fn)
+              if os.path.isfile(p):
+                  shutil.copy2(p, os.path.join("stage_src/bwapi_bot", fn))
+          for fn in os.listdir("nova"):
+              if fn.endswith(".py"):
+                  shutil.copy2(os.path.join("nova", fn), os.path.join("stage_src/nova", fn))
+          src_zip = "dist/Nova_SSCAIT_source.zip"
+          zip_dir("stage_src", src_zip)
+
+          # Assert BASIL Scbw.kt & sc-docker scbw/player.py rules on binary zip
+          with zipfile.ZipFile(bin_zip) as zf:
+              names = zf.namelist()
+              print("Binary zip entries:")
+              for n in names:
+                  assert "\\" not in n, f"Backslash in zip entry: {n}"
+                  print(" ", n)
+              top_dlls = [n for n in names if "/" not in n and n.lower().endswith(".dll") and not n.lower().startswith("bwapi")]
+              assert top_dlls == ["Nova.dll"], f"Expected exactly ['Nova.dll'] at top level, got {top_dlls}"
+              assert "BWAPI.dll" in names, "Missing BWAPI.dll"
+              assert "lib/onnxruntime.dll" in names, "Missing lib/onnxruntime.dll"
+              assert "lib/msvcp140_1.dll" in names, "Missing lib/msvcp140_1.dll"
+              assert "nova_v9_s49c.onnx" in names, "Missing nova_v9_s49c.onnx"
+
+          for zp in (bin_zip, src_zip):
+              sz = os.path.getsize(zp)
+              print(f"{zp}: {sz} bytes ({sz/1048576:.2f} MiB)")
+              assert sz <= 104857600, f"{zp} exceeds 100 MB limit"
+          PY
 
       - name: Upload SSCAIT packages artifact
         uses: actions/upload-artifact@v4

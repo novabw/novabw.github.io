@@ -20,11 +20,12 @@ races (Protoss, Terran, Zerg) and Random.
 
 Package Contents (extracted into Starcraft/bwapi-data/AI/)
 ----------------------------------------------------------
-- Nova.dll            : 32-bit BWAPI 4.4.0 AIModule DLL
-- BWAPI.dll           : Official BWAPI 4.4.0 runtime DLL
-- onnxruntime.dll     : Official Microsoft ONNX Runtime 1.21.0 (win-x86)
-- nova_v9_s49c.onnx   : Exported FP32 policy network weights (18.8 MiB)
-- README.txt          : This file
+- Nova.dll             : 32-bit BWAPI 4.4.0 AIModule DLL (sole top-level bot DLL)
+- BWAPI.dll            : Official BWAPI 4.4.0 runtime DLL
+- nova_v9_s49c.onnx    : Exported FP32 policy network weights (18.8 MiB)
+- lib/onnxruntime.dll  : Official Microsoft ONNX Runtime 1.21.0 (win-x86)
+- lib/msvcp140_1.dll   : Microsoft VC++ 2019/2022 runtime helper (win-x86)
+- README.txt           : This file
 
 Playable Web Demo
 -----------------

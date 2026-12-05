@@ -131,7 +131,9 @@ void NovaAIModule::onStart() {
 
         build_static_grid();
 
-        // Locate ONNX Runtime shared library & model file
+        // Locate ONNX Runtime shared library & model file.
+        // Keep onnxruntime.dll inside AI/lib/ so AI/ contains only one top-level .dll (Nova.dll),
+        // as required by BASIL (Scbw.kt) and sc-docker (scbw/player.py).
         std::vector<std::string> ort_candidates;
         if (!ort_override_.empty()) ort_candidates.push_back(ort_override_);
         if (const char* env_ort = std::getenv("NOVA_ORT_LIB")) {
@@ -139,12 +141,24 @@ void NovaAIModule::onStart() {
         }
 #ifdef _WIN32
         const char* ort_name = "onnxruntime.dll";
+        const char* ort_sub = "lib\\onnxruntime.dll";
 #else
         const char* ort_name = "libonnxruntime.so";
+        const char* ort_sub = "lib/libonnxruntime.so";
 #endif
-        if (!module_dir_.empty()) ort_candidates.push_back(join_path(module_dir_, ort_name));
+        if (!module_dir_.empty()) {
+            ort_candidates.push_back(join_path(module_dir_, ort_sub));
+            ort_candidates.push_back(join_path(module_dir_, ort_name));
+        }
+#ifdef _WIN32
+        ort_candidates.push_back(std::string("bwapi-data\\AI\\") + ort_sub);
+        ort_candidates.push_back(std::string("bwapi-data\\AI\\") + ort_name);
+        ort_candidates.push_back(std::string("bwapi-data\\read\\") + ort_name);
+#else
+        ort_candidates.push_back(std::string("bwapi-data/AI/") + ort_sub);
         ort_candidates.push_back(std::string("bwapi-data/AI/") + ort_name);
         ort_candidates.push_back(std::string("bwapi-data/read/") + ort_name);
+#endif
         ort_candidates.push_back(ort_name);
 
         std::vector<std::string> model_candidates;
@@ -153,7 +167,10 @@ void NovaAIModule::onStart() {
             if (env_m[0]) model_candidates.emplace_back(env_m);
         }
         const char* model_name = "nova_v9_s49c.onnx";
-        if (!module_dir_.empty()) model_candidates.push_back(join_path(module_dir_, model_name));
+        if (!module_dir_.empty()) {
+            model_candidates.push_back(join_path(module_dir_, model_name));
+            model_candidates.push_back(join_path(join_path(module_dir_, "lib"), model_name));
+        }
         model_candidates.push_back(std::string("bwapi-data/AI/") + model_name);
         model_candidates.push_back(std::string("bwapi-data/read/") + model_name);
         model_candidates.push_back(model_name);
@@ -164,10 +181,17 @@ void NovaAIModule::onStart() {
 
         if (model_path.empty()) {
             init_error_ = "Model file nova_v9_s49c.onnx not found";
-            return;
-        }
-        if (!ort_.init(ort_path, model_path, seed_, temperature_)) {
+        } else if (!ort_.init(ort_path, model_path, seed_, temperature_)) {
             init_error_ = ort_.last_error();
+        }
+        if (!init_error_.empty()) {
+            std::ofstream errf("bwapi-data/write/nova_init_error.txt", std::ios::out | std::ios::trunc);
+            if (errf.good()) {
+                errf << "init_error=" << init_error_
+                     << "\nmodule_dir=" << module_dir_
+                     << "\nort_path=" << ort_path
+                     << "\nmodel_path=" << model_path << "\n";
+            }
         }
     } catch (...) {
         init_error_ = "Exception during NovaAIModule::onStart";

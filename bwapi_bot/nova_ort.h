@@ -67,10 +67,18 @@ public:
         GetApiBaseFn get_base = nullptr;
 
 #ifdef _WIN32
-        lib_handle_ = LoadLibraryExA(ort_lib_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-        if (!lib_handle_) lib_handle_ = LoadLibraryA(ort_lib_path.c_str());
+        std::string win_ort_path = ort_lib_path;
+        for (char& c : win_ort_path) {
+            if (c == '/') c = '\\';
+        }
+        // LOAD_WITH_ALTERED_SEARCH_PATH requires backslashes and resolves sibling DLLs (e.g. msvcp140_1.dll) in lib\ first.
+        lib_handle_ = LoadLibraryExA(win_ort_path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+        if (!lib_handle_) lib_handle_ = LoadLibraryA(win_ort_path.c_str());
         if (!lib_handle_) lib_handle_ = LoadLibraryA("onnxruntime.dll");
-        if (!lib_handle_) { last_error_ = "LoadLibrary failed: " + ort_lib_path; return false; }
+        if (!lib_handle_) {
+            last_error_ = "LoadLibrary failed (" + std::to_string(GetLastError()) + "): " + win_ort_path;
+            return false;
+        }
         get_base = reinterpret_cast<GetApiBaseFn>(GetProcAddress(static_cast<HMODULE>(lib_handle_), "OrtGetApiBase"));
 #else
         lib_handle_ = dlopen(ort_lib_path.c_str(), RTLD_NOW | RTLD_LOCAL);
