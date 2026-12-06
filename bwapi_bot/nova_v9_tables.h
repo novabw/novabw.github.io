@@ -193,13 +193,24 @@ static constexpr int ABILITY_CANCEL_CD = 720;
 static constexpr int ABILITY_TRANSPORT_CD = 120;
 static constexpr int ABILITY_REPAIR_CD = 240;
 
+// Compact tracked own unit/building types for globals[40..95] (56 slots) — MUST match nova_env.cpp!
 static constexpr int SUMMARY_TYPES[56] = {
-    7, 0, 34, 32, 1, 2, 5, 3, 8, 11, 9, 12,
-    106, 109, 110, 111, 113, 114,
-    64, 65, 66, 67, 61, 68, 69, 83, 84, 70, 60, 72, 71,
-    154, 156, 157, 160, 155, 167,
-    41, 42, 37, 38, 103, 43, 47, 45, 46, 39, 44, 62,
-    131, 132, 133, 149, 142, 135, 141,
+    // Workers (0..2)
+    7, 64, 41,
+    // Depots (3..7)
+    106, 154, 131, 132, 133,
+    // Supply & gas (8..13)
+    109, 156, 42, 110, 157, 149,
+    // Production (14..20)
+    111, 113, 114, 160, 155, 167, 120,
+    // Key tech (21..33)
+    112, 122, 123, 116, 164, 166, 163, 165, 159, 142, 135, 141, 139,
+    // Static defense (34..38)
+    124, 125, 162, 146, 144,
+    // Core combat units (39..55)
+    0, 34, 32, 2, 5, 3, 8,
+    65, 66, 67, 61, 83, 84,
+    37, 38, 103, 43,
 };
 
 static inline bool is_cancel_ability(int ab) {
@@ -241,16 +252,16 @@ static inline bool is_factory_bldg_id(int id) {
 }
 static inline bool is_priority_combat_id(int id) {
     switch (id) {
-        case 1: case 5: case 9: case 11: case 12: case 30: case 34: case 58:
-        case 42: case 45: case 46: case 103:
-        case 61: case 63: case 67: case 68: case 69: case 71: case 72: case 83: case 84:
+        case 1: case 2: case 5: case 8: case 9: case 11: case 12: case 30: case 34: case 58:
+        case 45: case 46: case 103:
+        case 60: case 63: case 67: case 68: case 69: case 71: case 72: case 83: case 84:
             return true;
         default:
             return false;
     }
 }
 static inline bool is_noncombat_support_id(int id) {
-    return id == 34 || id == 42 || id == 11 || id == 69 || id == 84 || id == 9 || id == 45 || id == 46 || id == 67 || id == 63;
+    return id == 67 || id == 63 || id == 69 || id == 11 || id == 84 || id == 9 || id == 46 || id == 45;
 }
 static inline int build_vocab_index(int unit_id) {
     for (int i = 0; i < N_BUILD; ++i) {
@@ -266,28 +277,29 @@ static inline int race_to_nova_id(BWAPI::Race r) {
 }
 static inline float unit_material_value(BWAPI::UnitType ut) {
     int id = ut.getID();
-    if (id == 35 || id == 36 || id == 42 || id == 59 || id == 62 || id == 97 || id == 73 || id == 85 || id == 13) return 0.0f;
-    if (id == 68) return 350.0f;
-    if (id == 63) return 400.0f;
-    float mv = float(ut.mineralPrice());
-    float gv = float(ut.gasPrice());
-    if (id == 37 || id == 47) { mv *= 0.5f; gv *= 0.5f; }
-    else if (id == 103) { mv += 75.0f; gv += 25.0f; }
-    else if (id == 44 || id == 62) { mv += 100.0f; gv += 100.0f; }
-    return mv + 1.5f * gv;
+    if (id == 35 || id == 36 || id == 40 || id == 73 || id == 85) return 0.0f;
+    float v = float(ut.mineralPrice()) + 1.5f * float(ut.gasPrice());
+    if (id == 37 || id == 47) v *= 0.5f;
+    if (id == 68) v = 400.0f;
+    if (id == 63) v = 550.0f;
+    return v;
 }
 static inline bool unit_has_removable_debuff(BWAPI::Unit u) {
     if (!u || !u->exists()) return false;
     return u->isLockedDown() || u->isPlagued() || u->isIrradiated() || u->isEnsnared() ||
            u->isBlind() || u->isParasited() || u->isMaelstrommed() || u->getAcidSporeCount() > 0;
 }
-static inline bool is_worker_busy_building(BWAPI::Unit u) {
+static inline bool is_worker_inflight_build(BWAPI::Unit u) {
     if (!u || !u->exists()) return false;
     auto oid = u->getOrder().getID();
-    return oid == BWAPI::Orders::Enum::PlaceBuilding || oid == BWAPI::Orders::Enum::PlaceProtossBuilding ||
-           oid == BWAPI::Orders::Enum::CreateProtossBuilding || oid == BWAPI::Orders::Enum::ConstructingBuilding ||
-           oid == BWAPI::Orders::Enum::DroneBuild || oid == BWAPI::Orders::Enum::DroneLand ||
-           oid == BWAPI::Orders::Enum::DroneStartBuild;
+    return oid == BWAPI::Orders::Enum::PlaceBuilding ||
+           oid == BWAPI::Orders::Enum::DroneBuild || oid == BWAPI::Orders::Enum::DroneStartBuild ||
+           oid == BWAPI::Orders::Enum::DroneLand ||
+           oid == BWAPI::Orders::Enum::PlaceProtossBuilding || oid == BWAPI::Orders::Enum::CreateProtossBuilding;
+}
+static inline bool is_worker_busy_building(BWAPI::Unit u) {
+    if (!u || !u->exists()) return false;
+    return is_worker_inflight_build(u) || u->getOrder().getID() == BWAPI::Orders::Enum::ConstructingBuilding;
 }
 static inline bool is_worker_free_for_build(BWAPI::Unit u) {
     if (!u || !u->exists() || !u->isCompleted() || u->isBurrowed()) return false;
@@ -297,11 +309,11 @@ static inline bool is_worker_free_for_build(BWAPI::Unit u) {
 static inline bool is_unit_idle(BWAPI::Unit u) {
     if (!u || !u->exists()) return true;
     auto oid = u->getOrder().getID();
-    return oid == BWAPI::Orders::PlayerGuard || oid == BWAPI::Orders::Nothing ||
-           oid == BWAPI::Orders::Stop || oid == BWAPI::Orders::Guard;
+    return oid == BWAPI::Orders::Enum::PlayerGuard || oid == BWAPI::Orders::Enum::Nothing ||
+           oid == BWAPI::Orders::Enum::Stop || oid == BWAPI::Orders::Enum::Guard;
 }
 static inline int worker_inflight_build_idx(BWAPI::Unit u) {
-    if (!is_worker_busy_building(u)) return -1;
+    if (!is_worker_inflight_build(u)) return -1;
     BWAPI::UnitType bt = u->getBuildType();
     if (bt == BWAPI::UnitTypes::None || bt == BWAPI::UnitTypes::Unknown) return -1;
     return build_vocab_index(bt.getID());
@@ -309,18 +321,26 @@ static inline int worker_inflight_build_idx(BWAPI::Unit u) {
 static inline int classify_order_cat(BWAPI::Unit u) {
     if (!u || !u->exists()) return 0;
     auto oid = u->getOrder().getID();
-    if (oid == BWAPI::Orders::PlayerGuard || oid == BWAPI::Orders::Nothing || oid == BWAPI::Orders::Stop || oid == BWAPI::Orders::Guard) return 0;
-    if (oid == BWAPI::Orders::MoveToMinerals || oid == BWAPI::Orders::WaitForMinerals || oid == BWAPI::Orders::MiningMinerals || oid == BWAPI::Orders::ReturnMinerals) return 1;
-    if (oid == BWAPI::Orders::MoveToGas || oid == BWAPI::Orders::WaitForGas || oid == BWAPI::Orders::HarvestGas || oid == BWAPI::Orders::ReturnGas) return 2;
-    if (is_worker_busy_building(u)) return 3;
-    if (oid == BWAPI::Orders::Move || oid == BWAPI::Orders::Follow) return 4;
-    if (oid == BWAPI::Orders::AttackMove || oid == BWAPI::Orders::Patrol) return 5;
-    if (oid == BWAPI::Orders::AttackUnit || oid == BWAPI::Orders::AttackTile) return 6;
-    if (oid == BWAPI::Orders::HoldPosition) return 7;
-    if (oid == BWAPI::Orders::Enum::Train || oid == BWAPI::Orders::Enum::ZergUnitMorph || oid == BWAPI::Orders::Enum::ZergBuildingMorph || oid == BWAPI::Orders::Enum::BuildAddon) return 8;
-    if (oid == BWAPI::Orders::ResearchTech || oid == BWAPI::Orders::Upgrade) return 9;
-    if (oid == BWAPI::Orders::Sieging || oid == BWAPI::Orders::Unsieging || oid == BWAPI::Orders::Burrowing || oid == BWAPI::Orders::Unburrowing ||
-        oid == BWAPI::Orders::CastPsionicStorm || oid == BWAPI::Orders::PlaceMine || oid == BWAPI::Orders::Cloak || oid == BWAPI::Orders::Decloak || oid == BWAPI::Orders::ArchonWarp) return 10;
+    if (oid == BWAPI::Orders::Enum::PlayerGuard || oid == BWAPI::Orders::Enum::Nothing ||
+        oid == BWAPI::Orders::Enum::Stop || oid == BWAPI::Orders::Enum::Guard) return 0;
+    if (oid == BWAPI::Orders::Enum::MoveToMinerals || oid == BWAPI::Orders::Enum::WaitForMinerals ||
+        oid == BWAPI::Orders::Enum::MiningMinerals || oid == BWAPI::Orders::Enum::ReturnMinerals) return 1;
+    if (oid == BWAPI::Orders::Enum::MoveToGas || oid == BWAPI::Orders::Enum::WaitForGas ||
+        oid == BWAPI::Orders::Enum::HarvestGas || oid == BWAPI::Orders::Enum::ReturnGas) return 2;
+    if (is_worker_inflight_build(u)) return 3;
+    if (oid == BWAPI::Orders::Enum::ConstructingBuilding || oid == BWAPI::Orders::Enum::BuildingLand) return 4;
+    if (oid == BWAPI::Orders::Enum::Move || oid == BWAPI::Orders::Enum::Follow || oid == BWAPI::Orders::Enum::Patrol) return 5;
+    if (oid == BWAPI::Orders::Enum::AttackMove || oid == BWAPI::Orders::Enum::AttackTile) return 6;
+    if (oid == BWAPI::Orders::Enum::AttackUnit || oid == BWAPI::Orders::Enum::HoldPosition) return 7;
+    if (oid == BWAPI::Orders::Enum::Train || oid == BWAPI::Orders::Enum::TrainFighter ||
+        oid == BWAPI::Orders::Enum::ZergUnitMorph || oid == BWAPI::Orders::Enum::ZergBuildingMorph ||
+        oid == BWAPI::Orders::Enum::PlaceAddon) return 8;
+    if (oid == BWAPI::Orders::Enum::ResearchTech || oid == BWAPI::Orders::Enum::Upgrade) return 9;
+    if (oid == BWAPI::Orders::Enum::Sieging || oid == BWAPI::Orders::Enum::Unsieging ||
+        oid == BWAPI::Orders::Enum::Burrowing || oid == BWAPI::Orders::Enum::Unburrowing ||
+        oid == BWAPI::Orders::Enum::CastPsionicStorm || oid == BWAPI::Orders::Enum::PlaceMine ||
+        oid == BWAPI::Orders::Enum::Cloak || oid == BWAPI::Orders::Enum::Decloak ||
+        oid == BWAPI::Orders::Enum::ArchonWarp) return 10;
     return 11;
 }
 

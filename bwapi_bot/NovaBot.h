@@ -36,6 +36,7 @@ public:
     float last_v_win() const { return last_v_win_; }
     bool ort_ready() const { return ort_.ready(); }
     const std::string& init_error() const { return init_error_; }
+    const NovaObs& last_obs() const { return obs_; }
 
 private:
     struct BaseSpot {

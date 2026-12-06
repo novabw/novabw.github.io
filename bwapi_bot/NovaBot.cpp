@@ -110,7 +110,9 @@ void NovaAIModule::onStart() {
         last_v_win_ = 0.0f;
 
         BWAPI::Broodwar->setLocalSpeed(0);
-        BWAPI::Broodwar->setCommandOptimizationLevel(2);
+        // Use optimization level 0 so BWAPI::Unitset::issueCommand sends native 12-unit group packets
+        // directly without CommandOptimizer swallowing them and returning false.
+        BWAPI::Broodwar->setCommandOptimizationLevel(0);
 
         map_w_ = std::max(1, BWAPI::Broodwar->mapWidth());
         map_h_ = std::max(1, BWAPI::Broodwar->mapHeight());
@@ -227,13 +229,18 @@ void NovaAIModule::build_static_grid() {
             for (int ty = ty0; ty < ty1 && ty < map_h_; ++ty) {
                 for (int tx = tx0; tx < tx1 && tx < map_w_; ++tx) {
                     ++cnt;
-                    // Build tile walkable if any of its 4 center walktiles is walkable
-                    bool w_ok = BWAPI::Broodwar->isWalkable(tx * 4 + 1, ty * 4 + 1) ||
-                                BWAPI::Broodwar->isWalkable(tx * 4 + 2, ty * 4 + 2);
-                    if (w_ok) ++walk;
+                    // Match Brood War tile_t::flag_walkable: >12 of 16 8x8 walktiles walkable
+                    int wc = 0;
+                    for (int wy = 0; wy < 4; ++wy) {
+                        for (int wx = 0; wx < 4; ++wx) {
+                            if (BWAPI::Broodwar->isWalkable(tx * 4 + wx, ty * 4 + wy)) ++wc;
+                        }
+                    }
+                    if (wc > 12) ++walk;
                     if (BWAPI::Broodwar->isBuildable(tx, ty, false)) ++build;
+                    // BWAPI getGroundHeight: 0/1=low, 2/3=middle(flag_middle), 4/5=high(flag_high), 6=very_high
                     int gh = BWAPI::Broodwar->getGroundHeight(tx, ty);
-                    int lv = (gh >= 4) ? 2 : ((gh >= 2) ? 1 : 0);
+                    int lv = (gh >= 6) ? 2 : ((gh >= 4) ? 1 : 0);
                     hsum += float(lv) * 0.5f;
                 }
             }
@@ -282,7 +289,7 @@ void NovaAIModule::build_static_grid() {
         int tx = std::clamp(mx / 4, 0, map_w_ - 1);
         int ty = std::clamp(my / 4, 0, map_h_ - 1);
         int gh = BWAPI::Broodwar->getGroundHeight(tx, ty);
-        return (gh >= 4) ? 3 : ((gh >= 2) ? 2 : 0);
+        return std::clamp(gh / 2, 0, 3);
     };
     std::vector<uint8_t> res_block(mmw * mmh, 0);
     for (const auto& r : all_res) {
@@ -534,29 +541,30 @@ void NovaAIModule::collect_unit_groups(
 ) const {
     out_chunks.clear();
     if (!anchor || !anchor->exists()) return;
-    if (group_mode <= 0) {
+    if (group_mode <= 0 || (worker_only && group_mode == 1)) {
         out_chunks.push_back({anchor});
         return;
-    }
-    int max_select = 12;
-    int64_t r2 = 256LL * 256LL;
-    bool all_map = false;
-    bool match_type = same_type_only;
-    if (worker_only) {
-        if (group_mode == 2) { r2 = 256LL * 256LL; max_select = 3; }
-        else { r2 = 384LL * 384LL; max_select = 6; }
-        match_type = true;
-    } else if (group_mode == 1) {
-        r2 = 256LL * 256LL; max_select = 12; match_type = true;
-    } else if (group_mode == 2) {
-        r2 = 384LL * 384LL; max_select = 12;
-    } else {
-        all_map = true; max_select = 36;
     }
 
     int anchor_id = anchor->getType().getID();
     BWAPI::Position ap = anchor->getPosition();
-    bool anchor_is_noncombat = is_noncombat_support_id(anchor_id);
+    bool anchor_is_wk = is_worker_id(anchor_id);
+
+    int max_total = 12;
+    int64_t r2 = 384LL * 384LL;  // 12 tiles
+    if (worker_only) {
+        max_total = 12;
+        r2 = (group_mode == 2) ? (1LL << 60) : (384LL * 384LL);  // mode 2: all idle workers; mode 3: nearby free workers
+    } else if (group_mode == 1) {
+        max_total = 12;
+        r2 = 384LL * 384LL;  // 12-tile same-type squad
+    } else if (group_mode == 2) {
+        max_total = 12;
+        r2 = anchor_is_wk ? (384LL * 384LL) : (448LL * 448LL);  // 14-tile mixed combat army
+    } else {
+        max_total = 36;
+        r2 = 1024LL * 1024LL;  // 32-tile front wave (up to 3 legal 12-unit BW packets)
+    }
 
     std::vector<std::pair<int64_t, BWAPI::Unit>> cands;
     cands.reserve(64);
@@ -567,26 +575,43 @@ void NovaAIModule::collect_unit_groups(
         int uid = ut.getID();
         if (ut.isBuilding() || !ut.canMove()) continue;
         if (uid == 35 || uid == 36 || uid == 59 || uid == 97 || uid == 73 || uid == 85) continue;
+        bool u_is_wk = is_worker_id(uid);
+        if (u_is_wk && is_worker_busy_building(u)) continue;
+
         if (worker_only) {
-            if (!is_worker_id(uid) || is_worker_busy_building(u)) continue;
+            if (!u_is_wk) continue;
+            if (group_mode == 2 && !is_unit_idle(u)) continue;
+        } else if (group_mode == 1 || same_type_only) {
+            if (uid != anchor_id) continue;
         } else {
-            if (is_worker_id(uid)) continue;
-            if (combat_only && !anchor_is_noncombat && is_noncombat_support_id(uid)) continue;
+            if (anchor_is_wk) {
+                if (!u_is_wk) continue;
+            } else {
+                if (u_is_wk || uid == 42 || uid == 35 || uid == 36) continue;
+                if (combat_only && is_noncombat_support_id(uid)) continue;
+            }
         }
-        if (match_type && uid != anchor_id) continue;
         int64_t dx = u->getPosition().x - ap.x;
         int64_t dy = u->getPosition().y - ap.y;
         int64_t d2 = dx * dx + dy * dy;
-        if (!all_map && d2 > r2) continue;
-        cands.emplace_back(d2, u);
+        if (d2 <= r2) cands.emplace_back(d2, u);
     }
-    std::sort(cands.begin(), cands.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    bool drop_busy_anchor = (worker_only && group_mode == 2 && !is_unit_idle(anchor) && !cands.empty());
+    int cand_cap = drop_busy_anchor ? max_total : (max_total - 1);
+    if ((int)cands.size() > cand_cap) {
+        std::partial_sort(cands.begin(), cands.begin() + cand_cap, cands.end(),
+                          [](const auto& a, const auto& b) { return a.first < b.first; });
+        cands.resize(cand_cap);
+    } else {
+        std::sort(cands.begin(), cands.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
 
     std::vector<BWAPI::Unit> all;
-    all.reserve(std::min((int)cands.size() + 1, max_select));
-    all.push_back(anchor);
+    all.reserve(std::min((int)cands.size() + 1, max_total));
+    if (!drop_busy_anchor) all.push_back(anchor);
     for (const auto& kv : cands) {
-        if ((int)all.size() >= max_select) break;
+        if ((int)all.size() >= max_total) break;
         all.push_back(kv.second);
     }
     for (size_t off = 0; off < all.size(); off += 12) {
@@ -1414,7 +1439,9 @@ void NovaAIModule::pack_obs() {
         }
         float max_sh = ut.maxShields() > 0 ? float(ut.maxShields()) : 1.0f;
         f[9] = ut.maxShields() > 0 ? std::clamp(float(u->getShields()) / max_sh, 0.0f, 1.0f) : 0.0f;
-        f[10] = std::clamp(float(u->getEnergy()) / 200.0f, 0.0f, 1.0f);
+        // OpenBW initializes u->energy = 50 on all units; BWAPI returns 0 for non-spellcasters.
+        float u_energy = ut.isSpellcaster() ? float(u->getEnergy()) : 50.0f;
+        f[10] = std::clamp(u_energy / 200.0f, 0.0f, 1.0f);
         f[11] = comp ? 1.0f : 0.0f;
         f[12] = is_unit_idle(u) ? 1.0f : 0.0f;
         f[13] = is_wk ? 1.0f : 0.0f;
@@ -1753,6 +1780,7 @@ void NovaAIModule::pack_obs() {
     glob[274] = std::cos(phase);
     glob[275] = float(STEP_FRAMES) / 24.0f;
     for (int ri = 12; ri < N_TECH; ++ri) {
+        if (ri == 24) { glob[276 + (ri - 12)] = 0.0f; continue; }  // Parasite is default-available (tech_researched==0 in OpenBW)
         BWAPI::TechType tt(TECH_VOCAB[ri]);
         glob[276 + (ri - 12)] = self->hasResearched(tt) ? 1.0f : (self->isResearching(tt) ? 0.5f : 0.0f);
     }
@@ -1801,9 +1829,9 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
             collect_unit_groups(w, group_mode, true, chunks);
             bool any_ok = false;
             for (const auto& grp : chunks) {
-                for (BWAPI::Unit gu : grp) {
-                    any_ok |= gu->gather(res) || gu->rightClick(res);
-                }
+                BWAPI::Unitset us;
+                for (BWAPI::Unit gu : grp) us.insert(gu);
+                any_ok |= us.gather(res) || us.rightClick(res);
             }
             return any_ok;
         }
@@ -1860,8 +1888,20 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
             collect_unit_groups(u, group_mode, false, chunks, act == ACT_ATTACK_MOVE);
             bool any_ok = false;
             for (const auto& grp : chunks) {
-                for (BWAPI::Unit gu : grp) {
-                    any_ok |= (act == ACT_MOVE) ? gu->move(dst) : (gu->attack(dst) || gu->move(dst));
+                if (act == ACT_MOVE) {
+                    BWAPI::Unitset us;
+                    for (BWAPI::Unit gu : grp) us.insert(gu);
+                    any_ok |= us.move(dst);
+                } else {
+                    BWAPI::Unitset us_atk, us_mov;
+                    for (BWAPI::Unit gu : grp) {
+                        int gid = gu->getType().getID();
+                        // Medics (34) use AttackMove to auto-heal along path in Brood War!
+                        if (gu->getType().canAttack() || gid == 34 || gid == 72 || gid == 83) us_atk.insert(gu);
+                        else us_mov.insert(gu);
+                    }
+                    if (!us_atk.empty()) any_ok |= us_atk.attack(dst);
+                    if (!us_mov.empty()) any_ok |= us_mov.move(dst);
                 }
             }
             return any_ok;
@@ -1874,7 +1914,9 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
             collect_unit_groups(u, group_mode, false, chunks, true);
             bool any_ok = false;
             for (const auto& grp : chunks) {
-                for (BWAPI::Unit gu : grp) any_ok |= gu->attack(tgt);
+                BWAPI::Unitset us;
+                for (BWAPI::Unit gu : grp) us.insert(gu);
+                any_ok |= us.attack(tgt);
             }
             return any_ok;
         }
