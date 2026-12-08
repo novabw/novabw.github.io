@@ -503,6 +503,7 @@ bool NovaAIModule::find_legal_build_tile_in_cell(
                 BWAPI::Broodwar->canBuildHere(BWAPI::TilePosition(base_spots_[i].tx, base_spots_[i].ty), ut, builder, true)) {
                 best_cd = cd;
                 best_bs = (int)i;
+                if (cd == 0) break;
             }
         }
         if (best_bs >= 0) {
@@ -511,22 +512,61 @@ bool NovaAIModule::find_legal_build_tile_in_cell(
         }
     }
 
-    int pads[2] = {0, 3};
-    for (int pi = 0; pi < 2; ++pi) {
-        int pad = pads[pi];
+    BWAPI::Position min_ref(0, 0);
+    bool has_min_ref = false;
+    if (snap_min) {
+        BWAPI::Position cpx = cell_to_center_px(cell);
+        int64_t best_m_d2 = 384LL * 384LL;  // 12 tiles
+        for (BWAPI::Unit u : BWAPI::Broodwar->getStaticMinerals()) {
+            if (!u) continue;
+            BWAPI::Position mp = u->getInitialPosition();
+            if (!mp.isValid()) continue;
+            int mtx = std::clamp(mp.x / 32, 0, map_w_ - 1);
+            int mty = std::clamp(mp.y / 32, 0, map_h_ - 1);
+            if (!BWAPI::Broodwar->isExplored(mtx, mty)) continue;
+            if (BWAPI::Broodwar->isVisible(mtx, mty) && (!u->exists() || !u->isVisible())) continue;
+            int64_t dx = mp.x - cpx.x;
+            int64_t dy = mp.y - cpx.y;
+            int64_t d2 = dx * dx + dy * dy;
+            if (d2 < best_m_d2) {
+                best_m_d2 = d2;
+                min_ref = mp;
+                has_min_ref = true;
+            }
+        }
+    }
+
+    static constexpr int PADS[4] = {0, 2, 4, 6};
+    for (int pi = 0; pi < 4; ++pi) {
+        int pad = PADS[pi];
         int xlo = std::max(0, tx0 - pad);
         int ylo = std::max(0, ty0 - pad);
         int xhi = std::min(map_w_ - pw, tx1 + pad);
         int yhi = std::min(map_h_ - ph, ty1 + pad);
+        bool found = false;
+        int64_t best_d2 = 1LL << 60;
         for (int ty = ylo; ty <= yhi; ++ty) {
             for (int tx = xlo; tx <= xhi; ++tx) {
                 BWAPI::TilePosition tp(tx, ty);
                 if (BWAPI::Broodwar->canBuildHere(tp, ut, builder, true)) {
-                    out_tp = tp;
-                    return true;
+                    if (!has_min_ref) {
+                        out_tp = tp;
+                        return true;
+                    }
+                    int64_t px = tx * 32 + pw * 16;
+                    int64_t py = ty * 32 + ph * 16;
+                    int64_t dx = px - min_ref.x;
+                    int64_t dy = py - min_ref.y;
+                    int64_t d2 = dx * dx + dy * dy;
+                    if (d2 < best_d2) {
+                        best_d2 = d2;
+                        out_tp = tp;
+                        found = true;
+                    }
                 }
             }
         }
+        if (found) return true;
     }
     return false;
 }
@@ -571,6 +611,7 @@ void NovaAIModule::collect_unit_groups(
     for (BWAPI::Unit u : BWAPI::Broodwar->self()->getUnits()) {
         if (!u || !u->exists() || u == anchor) continue;
         if (!u->isCompleted() || u->isBurrowed() || u->isLoaded()) continue;
+        if (u->getOrder().getID() == BWAPI::Orders::HarvestGas) continue;
         BWAPI::UnitType ut = u->getType();
         int uid = ut.getID();
         if (ut.isBuilding() || !ut.canMove()) continue;
@@ -772,7 +813,7 @@ void NovaAIModule::pack_obs() {
                     int sy[2] = {ty0 + (ty1 - ty0) / 4, ty0 + (3 * (ty1 - ty0)) / 4};
                     for (int iy = 0; iy < 2 && !powered; ++iy) {
                         for (int ix = 0; ix < 2; ++ix) {
-                            if (BWAPI::Broodwar->hasPower(sx[ix], sy[iy])) { powered = true; break; }
+                            if (BWAPI::Broodwar->hasPowerPrecise(sx[ix] * 32 + 16, sy[iy] * 32 + 16)) { powered = true; break; }
                         }
                     }
                     if (powered) {
@@ -971,7 +1012,8 @@ void NovaAIModule::pack_obs() {
             }
             if (comp && !is_passive_bldg_id(id) && id != 108 && !u->isLifted()) {
                 int qlen = (int)u->getTrainingQueue().size();
-                if (qlen < 5) {
+                // Skip Hatchery/Lair/Hive here so Zerg always morphs Larvae directly (matching nova_env.cpp).
+                if (qlen < 5 && id != 131 && id != 132 && id != 133) {
                     for (int ti = 0; ti < N_TRAIN; ++ti) {
                         if (TRAIN_RACE[ti] != race_id_) continue;
                         if (qlen >= train_q_len[ti]) continue;
@@ -1034,7 +1076,11 @@ void NovaAIModule::pack_obs() {
                 else if (oid == BWAPI::Orders::MoveToGas || oid == BWAPI::Orders::WaitForGas ||
                          oid == BWAPI::Orders::HarvestGas || oid == BWAPI::Orders::ReturnGas)
                     ++gas_gatherers;
-                if (!any_free_worker && is_worker_free_for_build(u)) any_free_worker = u;
+                if (is_worker_free_for_build(u)) {
+                    if (!any_free_worker || (!any_free_worker->isInterruptible() && u->isInterruptible())) {
+                        any_free_worker = u;
+                    }
+                }
                 int wbi = worker_inflight_build_idx(u);
                 if (wbi >= 0) {
                     ++in_flight_builders;
@@ -1044,7 +1090,13 @@ void NovaAIModule::pack_obs() {
         } else {
             own_combat.push_back(u);
             if (id == 84) ++observer_cnt;
-            if (id == 36 && is_worker_id(u->getBuildType().getID())) ++queued_workers;
+            if (id == 36) {
+                BWAPI::UnitType ebt = u->getBuildType();
+                if ((ebt == BWAPI::UnitTypes::None || ebt == BWAPI::UnitTypes::Unknown) && !u->getTrainingQueue().empty()) {
+                    ebt = u->getTrainingQueue().front();
+                }
+                if (is_worker_id(ebt.getID())) ++queued_workers;
+            }
             spat[9 * GRID_CELLS + cell] += 1.0f;
             if (ut.isFlyer()) spat[20 * GRID_CELLS + cell] = std::min(1.0f, spat[20 * GRID_CELLS + cell] + 0.25f);
             if ((id == 36 || id == 59 || id == 97) && !ability_unit_[AB_CANCEL_MORPH]) ability_unit_[AB_CANCEL_MORPH] = u;
@@ -1220,7 +1272,7 @@ void NovaAIModule::pack_obs() {
                 if (!first_en_mech && ut.isMechanical()) first_en_mech = u;
                 if (!first_en_brood && !ut.isFlyer() && !ut.isRobotic() && id != 35 && id != 36) first_en_brood = u;
                 if (!first_en_mc && id != 73 && id != 85 && id != 35 && id != 36) first_en_mc = u;
-                if (!first_en_energy && u->getEnergy() > 0) first_en_energy = u;
+                if (!first_en_energy && (u->getEnergy() > 0 || ut.isSpellcaster())) first_en_energy = u;
             }
             if (id == 1 && u->getOrder().getID() == BWAPI::Orders::NukeTrack) {
                 spat[21 * GRID_CELLS + px_to_cell(u->getOrderTargetPosition())] = 1.0f;
@@ -1409,7 +1461,7 @@ void NovaAIModule::pack_obs() {
         bool is_burrowed = u->isBurrowed();
         bool is_egg = (id == 35 || id == 36 || id == 59 || id == 97);
         bool can_move = ut.canMove() && !is_bl && !is_egg && !is_burrowed;
-        bool busy_builder = (rel_owner == 0 && is_wk && is_worker_busy_building(u));
+        bool busy_builder = (rel_owner == 0 && is_wk && (is_worker_busy_building(u) || u->getOrder().getID() == BWAPI::Orders::HarvestGas));
         bool can_attack = (ut.canAttack() || id == 72 || id == 83) && !(id == 103 && !is_burrowed);
         if (rel_owner == 0) {
             if (is_wk && comp && !is_burrowed && !busy_builder && (idle_workers == 0 || is_unit_idle(u))) wmask[n_ent] = 1;
@@ -1479,7 +1531,8 @@ void NovaAIModule::pack_obs() {
         f[33] = (is_bl && u->isLifted()) ? 1.0f : 0.0f;
         float bbusy = 0.0f;
         if (is_bl) {
-            int qn = (int)u->getTrainingQueue().size() + (u->isMorphing() ? 1 : 0);
+            int qn = (int)u->getTrainingQueue().size();
+            if (qn == 0 && u->isMorphing()) qn = 1;
             bbusy = std::clamp(float(qn) / 5.0f + ((u->isResearching() || u->isUpgrading()) ? 0.5f : 0.0f), 0.0f, 1.0f);
         }
         f[34] = bbusy;
@@ -1527,11 +1580,13 @@ void NovaAIModule::pack_obs() {
             int gas_on = 0;
             for (BWAPI::Unit wu : own_workers) {
                 auto oid = wu->getOrder().getID();
-                if (oid == BWAPI::Orders::MoveToGas || oid == BWAPI::Orders::WaitForGas ||
-                    oid == BWAPI::Orders::HarvestGas || oid == BWAPI::Orders::ReturnGas) {
+                bool is_g = (oid == BWAPI::Orders::MoveToGas || oid == BWAPI::Orders::WaitForGas ||
+                             oid == BWAPI::Orders::HarvestGas || oid == BWAPI::Orders::ReturnGas ||
+                             (oid == BWAPI::Orders::Harvest1 && wu->getOrderTarget() == gb));
+                if (is_g) {
                     int64_t dx = wu->getPosition().x - gb->getPosition().x;
                     int64_t dy = wu->getPosition().y - gb->getPosition().y;
-                    if (wu->getOrderTarget() == gb || dx * dx + dy * dy <= 224LL * 224LL) ++gas_on;
+                    if (wu->getOrderTarget() == gb || dx * dx + dy * dy <= 448LL * 448LL) ++gas_on;
                 }
             }
             if (gas_on < 3) { need_gather = true; break; }
@@ -1824,14 +1879,86 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
         case ACT_GATHER: {
             BWAPI::Unit w = get_ent(u_idx);
             BWAPI::Unit res = get_ent(t_idx);
-            if (!w || w->getPlayer() != self || !res) return false;
+            if (!w || w->getPlayer() != self || !is_worker_id(w->getType().getID()) || !res) return false;
             std::vector<std::vector<BWAPI::Unit>> chunks;
             collect_unit_groups(w, group_mode, true, chunks);
+            auto issue_gather_grp = [&](const std::vector<BWAPI::Unit>& grp, BWAPI::Unit tgt_res) -> bool {
+                if (grp.empty() || !tgt_res || !tgt_res->exists()) return false;
+                BWAPI::Unitset us;
+                for (BWAPI::Unit gu : grp) {
+                    if (gu && gu->exists() && gu->getOrder().getID() != BWAPI::Orders::HarvestGas) us.insert(gu);
+                }
+                if (us.empty()) return false;
+                return us.gather(tgt_res) || us.rightClick(tgt_res);
+            };
+            // Match nova_env.cpp exact 3-worker gas cap + overflow redirect to nearest visible mineral patch!
+            if (is_gas_bldg_id(res->getType().getID())) {
+                std::vector<BWAPI::Unit> existing_gas;
+                BWAPI::Position rpos = res->getPosition();
+                for (BWAPI::Unit u : self->getUnits()) {
+                    if (!u || !u->exists() || !u->isCompleted() || u->isLoaded()) continue;
+                    if (!is_worker_id(u->getType().getID())) continue;
+                    auto oid = u->getOrder().getID();
+                    bool is_g = (oid == BWAPI::Orders::MoveToGas || oid == BWAPI::Orders::WaitForGas ||
+                                 oid == BWAPI::Orders::HarvestGas || oid == BWAPI::Orders::ReturnGas ||
+                                 (oid == BWAPI::Orders::Harvest1 && u->getOrderTarget() == res));
+                    if (!is_g) continue;
+                    int64_t dx = u->getPosition().x - rpos.x;
+                    int64_t dy = u->getPosition().y - rpos.y;
+                    if (u->getOrderTarget() == res || (dx * dx + dy * dy <= 448LL * 448LL)) {
+                        existing_gas.push_back(u);
+                    }
+                }
+                int cur_gas_on_res = (int)existing_gas.size();
+                int gas_slots = std::max(0, 3 - cur_gas_on_res);
+                auto is_existing_gas = [&](BWAPI::Unit gu) {
+                    return std::find(existing_gas.begin(), existing_gas.end(), gu) != existing_gas.end();
+                };
+                int kept_existing = 0;
+                std::vector<BWAPI::Unit> gas_grp, ovf_grp;
+                gas_grp.reserve(3);
+                ovf_grp.reserve(12);
+                for (const auto& grp : chunks) {
+                    for (BWAPI::Unit gu : grp) {
+                        if (!gu || !gu->exists() || gu->getOrder().getID() == BWAPI::Orders::HarvestGas) continue;
+                        if (is_existing_gas(gu)) {
+                            if (kept_existing < 3) {
+                                ++kept_existing;
+                                continue;  // Keep up to 3 existing gas workers on gas
+                            }
+                            if (ovf_grp.size() < 12) ovf_grp.push_back(gu);  // Un-jam excess gas workers!
+                        } else if ((int)gas_grp.size() < gas_slots) {
+                            gas_grp.push_back(gu);
+                        } else if (ovf_grp.size() < 12) {
+                            ovf_grp.push_back(gu);
+                        }
+                    }
+                }
+                BWAPI::Unit near_min = nullptr;
+                if (!ovf_grp.empty()) {
+                    int64_t best_d2 = 1LL << 60;
+                    for (BWAPI::Unit u : BWAPI::Broodwar->getAllUnits()) {
+                        if (!u || !u->exists() || !u->isVisible()) continue;
+                        if (!is_mineral_id(u->getType().getID())) continue;
+                        int64_t dx = u->getPosition().x - rpos.x;
+                        int64_t dy = u->getPosition().y - rpos.y;
+                        int64_t d2 = dx * dx + dy * dy;
+                        if (d2 < best_d2) { best_d2 = d2; near_min = u; }
+                    }
+                }
+                bool any_ok = false;
+                if (!gas_grp.empty()) any_ok |= issue_gather_grp(gas_grp, res);
+                if (!ovf_grp.empty() && near_min) any_ok |= issue_gather_grp(ovf_grp, near_min);
+                else if (gas_grp.empty() && !ovf_grp.empty() && cur_gas_on_res < 3) {
+                    any_ok |= issue_gather_grp({ovf_grp[0]}, res);
+                } else if (gas_grp.empty() && ovf_grp.empty() && cur_gas_on_res >= 3) {
+                    any_ok = true;
+                }
+                return any_ok;
+            }
             bool any_ok = false;
             for (const auto& grp : chunks) {
-                BWAPI::Unitset us;
-                for (BWAPI::Unit gu : grp) us.insert(gu);
-                any_ok |= us.gather(res) || us.rightClick(res);
+                any_ok |= issue_gather_grp(grp, res);
             }
             return any_ok;
         }
@@ -1851,13 +1978,20 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
             BWAPI::Position cpx = cell_to_center_px(cell);
             BWAPI::Unit best_w = nullptr;
             int64_t best_d2 = 1LL << 60;
+            bool best_intr = false;
             for (BWAPI::Unit u : self->getUnits()) {
                 if (!is_worker_free_for_build(u)) continue;
+                bool intr = u->isInterruptible();
+                if (best_intr && !intr) continue;
                 int64_t dx = u->getPosition().x - cpx.x;
                 int64_t dy = u->getPosition().y - cpx.y;
                 int64_t d2 = dx * dx + dy * dy;
                 if (is_unit_idle(u)) d2 /= 4;
-                if (d2 < best_d2) { best_d2 = d2; best_w = u; }
+                if ((intr && !best_intr) || d2 < best_d2) {
+                    best_d2 = d2;
+                    best_w = u;
+                    best_intr = intr;
+                }
             }
             if (!best_w) return false;
             BWAPI::TilePosition tp;
@@ -1913,10 +2047,15 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
             std::vector<std::vector<BWAPI::Unit>> chunks;
             collect_unit_groups(u, group_mode, false, chunks, true);
             bool any_ok = false;
+            BWAPI::Position tpos = tgt->getPosition();
             for (const auto& grp : chunks) {
-                BWAPI::Unitset us;
-                for (BWAPI::Unit gu : grp) us.insert(gu);
-                any_ok |= us.attack(tgt);
+                BWAPI::Unitset us_atk, us_med;
+                for (BWAPI::Unit gu : grp) {
+                    if (gu->getType().getID() == 34) us_med.insert(gu);
+                    else us_atk.insert(gu);
+                }
+                if (!us_atk.empty()) any_ok |= us_atk.attack(tgt);
+                if (!us_med.empty()) any_ok |= us_med.attack(tpos);
             }
             return any_ok;
         }
@@ -2047,8 +2186,53 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
             }
             if (is_own_tgt_ability(arg) || is_enemy_tgt_ability(arg)) {
                 BWAPI::Unit tgt = get_ent(t_idx);
-                if (!tgt || !tgt->exists()) tgt = ability_target_[arg];
-                if (!tgt || !tgt->exists()) return false;
+                auto tgt_valid_for_ab = [&](BWAPI::Unit x) -> bool {
+                    if (!x || !x->exists()) return false;
+                    BWAPI::UnitType xt = x->getType();
+                    int xid = xt.getID();
+                    bool xcomp = x->isCompleted();
+                    bool xbl = xt.isBuilding();
+                    if (is_own_tgt_ability(arg)) {
+                        if (arg == AB_RALLY_UNIT) {
+                            bool is_res = xt.isResourceContainer() || (x->getPlayer() == self && xcomp && is_gas_bldg_id(xid));
+                            return is_res || (x->getPlayer() == self && xcomp && !xbl);
+                        }
+                        if (x->getPlayer() != self) return false;
+                        switch (arg) {
+                            case AB_LOAD: return x != u && unit_can_load_target_bw(u, x);
+                            case AB_REPAIR: return xcomp && xt.isMechanical() && x->getHitPoints() < xt.maxHitPoints() && x != u;
+                            case AB_RECHARGE_SHIELDS: return xcomp && !xbl && xt.maxShields() > 0 && x->getShields() < xt.maxShields();
+                            case AB_CONSUME: return xcomp && !xbl && x != u && xid != 35 && xid != 36;
+                            case AB_DEFENSIVE_MATRIX: return xcomp && !xbl;
+                            case AB_RESTORATION: return xcomp && !xbl && unit_has_removable_debuff(x);
+                            case AB_ENTER_NYDUS: {
+                                BWAPI::Unit nex = x->getNydusExit();
+                                return xcomp && xid == 134 && nex && nex->exists() && nex->isCompleted();
+                            }
+                            case AB_HALLUCINATION: return xcomp && !xbl && !x->isHallucination() && xid != 73 && xid != 85;
+                            case AB_FOLLOW: return x != u && xcomp && !xbl;
+                            default: return false;
+                        }
+                    } else {
+                        if (x->getPlayer() == self || xt.isResourceContainer()) return false;
+                        switch (arg) {
+                            case AB_IRRADIATE: return !xbl && xt.isOrganic();
+                            case AB_LOCKDOWN: return !xbl && xt.isMechanical();
+                            case AB_YAMATO: return true;
+                            case AB_BROODLING: return !xbl && !xt.isFlyer() && !xt.isRobotic() && xid != 35 && xid != 36;
+                            case AB_PARASITE: return !xbl;
+                            case AB_INFEST_CC: return xid == 106 && xcomp && x->getHitPoints() * 2 < xt.maxHitPoints();
+                            case AB_FEEDBACK: return !xbl && (x->getEnergy() > 0 || xt.isSpellcaster());
+                            case AB_MIND_CONTROL: return !xbl && xid != 73 && xid != 85 && xid != 35 && xid != 36;
+                            case AB_OPTICAL_FLARE: return !xbl;
+                            default: return false;
+                        }
+                    }
+                };
+                if (!tgt_valid_for_ab(tgt)) {
+                    tgt = ability_target_[arg];
+                    if (!tgt_valid_for_ab(tgt)) return false;
+                }
                 if (arg == AB_FOLLOW) {
                     std::vector<std::vector<BWAPI::Unit>> chunks;
                     collect_unit_groups(u, group_mode, false, chunks, false);

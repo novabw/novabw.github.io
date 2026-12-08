@@ -302,8 +302,9 @@ static inline bool is_worker_busy_building(BWAPI::Unit u) {
     return is_worker_inflight_build(u) || u->getOrder().getID() == BWAPI::Orders::Enum::ConstructingBuilding;
 }
 static inline bool is_worker_free_for_build(BWAPI::Unit u) {
-    if (!u || !u->exists() || !u->isCompleted() || u->isBurrowed()) return false;
+    if (!u || !u->exists() || !u->isCompleted() || u->isBurrowed() || u->isLoaded()) return false;
     if (!is_worker_id(u->getType().getID())) return false;
+    if (u->getOrder().getID() == BWAPI::Orders::Enum::HarvestGas) return false;
     return !is_worker_busy_building(u);
 }
 static inline bool is_unit_idle(BWAPI::Unit u) {
@@ -315,6 +316,12 @@ static inline bool is_unit_idle(BWAPI::Unit u) {
 static inline int worker_inflight_build_idx(BWAPI::Unit u) {
     if (!is_worker_inflight_build(u)) return -1;
     BWAPI::UnitType bt = u->getBuildType();
+    // In BWAPI 4.4.0, getBuildType() returns None for DroneBuild/DroneStartBuild/CreateProtossBuilding,
+    // while getTrainingQueue() still exposes buildQueue[buildQueueSlot % 5].
+    if (bt == BWAPI::UnitTypes::None || bt == BWAPI::UnitTypes::Unknown) {
+        const auto& tq = u->getTrainingQueue();
+        if (!tq.empty()) bt = tq.front();
+    }
     if (bt == BWAPI::UnitTypes::None || bt == BWAPI::UnitTypes::Unknown) return -1;
     return build_vocab_index(bt.getID());
 }
