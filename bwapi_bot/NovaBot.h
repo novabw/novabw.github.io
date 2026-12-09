@@ -37,6 +37,18 @@ public:
     bool ort_ready() const { return ort_.ready(); }
     const std::string& init_error() const { return init_error_; }
     const NovaObs& last_obs() const { return obs_; }
+    int step_frames() const { return step_frames_; }
+    void set_step_frames(int sf) { step_frames_ = (sf >= 1) ? sf : STEP_FRAMES; }
+
+    // Offline BC / replay conversion helpers (zero ORT dependency)
+    void bc_init_no_ort(int step_frames);
+    void bc_pack_obs();
+    void bc_push_history(int act, int arg);
+    int bc_ent_count() const { return ent_count_; }
+    BWAPI::Unit bc_ent_ptr(int idx) const { return (idx >= 0 && idx < ent_count_) ? ent_ptrs_[idx] : nullptr; }
+    int bc_find_ent_by_id(int bwapi_unit_id) const;
+    int bc_px_to_cell(BWAPI::Position pos) const { return px_to_cell(pos); }
+    int bc_race_id() const { return race_id_; }
 
 private:
     struct BaseSpot {
@@ -105,6 +117,7 @@ private:
     int ability_repair_cd_until_ = 0;
     std::unordered_map<int, int> unit_toggle_cd_;
 
+    int step_frames_ = STEP_FRAMES;
     int next_step_frame_ = 2;
     int steps_taken_ = 0;
     int acts_ok_ = 0;

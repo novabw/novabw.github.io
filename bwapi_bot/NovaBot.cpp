@@ -88,50 +88,82 @@ int NovaAIModule::px_to_cell(BWAPI::Position pos) const {
     return cy * GRID_SIDE + cx;
 }
 
+void NovaAIModule::bc_init_no_ort(int step_frames) {
+    step_frames_ = (step_frames >= 1) ? step_frames : STEP_FRAMES;
+    fog_staleness_.fill(1.0f);
+    last_seen_enemy_bldg_.fill(0);
+    remembered_resources_.fill(0.0f);
+    hist_act_.fill(NUM_ACTS);
+    hist_arg_.fill(ARG_DIM);
+    unit_toggle_cd_.clear();
+    ability_toggle_cd_until_ = 0;
+    ability_rally_cd_until_ = 0;
+    ability_stance_cd_until_ = 0;
+    ability_land_cd_until_ = 0;
+    ability_cancel_cd_until_ = 0;
+    ability_transport_cd_until_ = 0;
+    ability_repair_cd_until_ = 0;
+    next_step_frame_ = 2;
+    steps_taken_ = 0;
+    acts_ok_ = 0;
+    acts_non_noop_ = 0;
+    last_v_win_ = 0.0f;
+
+    map_w_ = std::max(1, BWAPI::Broodwar->mapWidth());
+    map_h_ = std::max(1, BWAPI::Broodwar->mapHeight());
+
+    BWAPI::Player self = BWAPI::Broodwar->self();
+    BWAPI::Player enemy = BWAPI::Broodwar->enemy();
+    race_id_ = self ? race_to_nova_id(self->getRace()) : 1;
+    if (race_id_ < 0) race_id_ = 1;
+    opp_race_ = enemy ? race_to_nova_id(enemy->getRace()) : -1;
+
+    BWAPI::TilePosition start_tp = self ? self->getStartLocation() : BWAPI::TilePosition(0, 0);
+    own_start_ = BWAPI::Position(start_tp.x * 32 + 64, start_tp.y * 32 + 48);
+    other_starts_.clear();
+    for (BWAPI::TilePosition tp : BWAPI::Broodwar->getStartLocations()) {
+        if (tp == start_tp) continue;
+        other_starts_.emplace_back(tp.x * 32 + 64, tp.y * 32 + 48);
+    }
+
+    build_static_grid();
+}
+
+void NovaAIModule::bc_pack_obs() {
+    pack_obs();
+}
+
+void NovaAIModule::bc_push_history(int act, int arg) {
+    for (int k = HIST_LEN - 1; k > 0; --k) {
+        hist_act_[k] = hist_act_[k - 1];
+        hist_arg_[k] = hist_arg_[k - 1];
+    }
+    hist_act_[0] = std::clamp(act, 0, NUM_ACTS);
+    bool uses_arg = (act == ACT_TRAIN || act == ACT_BUILD || act == ACT_MORPH_ADDON || act == ACT_RESEARCH_UPG || act == ACT_ABILITY);
+    hist_arg_[0] = uses_arg ? std::clamp(arg, 0, ARG_DIM - 1) : ARG_DIM;
+}
+
+int NovaAIModule::bc_find_ent_by_id(int bwapi_unit_id) const {
+    for (int i = 0; i < ent_count_; ++i) {
+        if (ent_ptrs_[i] && ent_ptrs_[i]->exists() && ent_ptrs_[i]->getID() == bwapi_unit_id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 void NovaAIModule::onStart() {
     try {
-        fog_staleness_.fill(1.0f);
-        last_seen_enemy_bldg_.fill(0);
-        remembered_resources_.fill(0.0f);
-        hist_act_.fill(NUM_ACTS);
-        hist_arg_.fill(ARG_DIM);
-        unit_toggle_cd_.clear();
-        ability_toggle_cd_until_ = 0;
-        ability_rally_cd_until_ = 0;
-        ability_stance_cd_until_ = 0;
-        ability_land_cd_until_ = 0;
-        ability_cancel_cd_until_ = 0;
-        ability_transport_cd_until_ = 0;
-        ability_repair_cd_until_ = 0;
-        next_step_frame_ = 2;
-        steps_taken_ = 0;
-        acts_ok_ = 0;
-        acts_non_noop_ = 0;
-        last_v_win_ = 0.0f;
-
+        int sf = step_frames_;
+        if (const char* env_sf = std::getenv("NOVA_STEP_FRAMES")) {
+            int parsed = std::atoi(env_sf);
+            if (parsed >= 1 && parsed <= 96) sf = parsed;
+        }
         BWAPI::Broodwar->setLocalSpeed(0);
         // Use optimization level 0 so BWAPI::Unitset::issueCommand sends native 12-unit group packets
         // directly without CommandOptimizer swallowing them and returning false.
         BWAPI::Broodwar->setCommandOptimizationLevel(0);
-
-        map_w_ = std::max(1, BWAPI::Broodwar->mapWidth());
-        map_h_ = std::max(1, BWAPI::Broodwar->mapHeight());
-
-        BWAPI::Player self = BWAPI::Broodwar->self();
-        BWAPI::Player enemy = BWAPI::Broodwar->enemy();
-        race_id_ = self ? race_to_nova_id(self->getRace()) : 1;
-        if (race_id_ < 0) race_id_ = 1;
-        opp_race_ = enemy ? race_to_nova_id(enemy->getRace()) : -1;
-
-        BWAPI::TilePosition start_tp = self ? self->getStartLocation() : BWAPI::TilePosition(0, 0);
-        own_start_ = BWAPI::Position(start_tp.x * 32 + 64, start_tp.y * 32 + 48);
-        other_starts_.clear();
-        for (BWAPI::TilePosition tp : BWAPI::Broodwar->getStartLocations()) {
-            if (tp == start_tp) continue;
-            other_starts_.emplace_back(tp.x * 32 + 64, tp.y * 32 + 48);
-        }
-
-        build_static_grid();
+        bc_init_no_ort(sf);
 
         // Locate ONNX Runtime shared library & model file.
         // Keep onnxruntime.dll inside AI/lib/ so AI/ contains only one top-level .dll (Nova.dll),
@@ -1828,12 +1860,12 @@ void NovaAIModule::pack_obs() {
     }
     glob[270] = std::log1p(minerals_near_own_bases) * 0.1f;
     glob[271] = std::min(2.0f, unclaimed_res_cells / 16.0f);
-    int step_cnt = cur_frame / STEP_FRAMES;
+    int step_cnt = cur_frame / std::max(1, step_frames_);
     glob[272] = float(step_cnt % 1024);
     float phase = 6.2831853f * float(cur_frame) / 43200.0f;
     glob[273] = std::sin(phase);
     glob[274] = std::cos(phase);
-    glob[275] = float(STEP_FRAMES) / 24.0f;
+    glob[275] = float(step_frames_) / 24.0f;
     for (int ri = 12; ri < N_TECH; ++ri) {
         if (ri == 24) { glob[276 + (ri - 12)] = 0.0f; continue; }  // Parasite is default-available (tech_researched==0 in OpenBW)
         BWAPI::TechType tt(TECH_VOCAB[ri]);
@@ -1884,11 +1916,25 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
             collect_unit_groups(w, group_mode, true, chunks);
             auto issue_gather_grp = [&](const std::vector<BWAPI::Unit>& grp, BWAPI::Unit tgt_res) -> bool {
                 if (grp.empty() || !tgt_res || !tgt_res->exists()) return false;
+                bool tgt_is_min = !is_gas_bldg_id(tgt_res->getType().getID());
+                BWAPI::Position rpos = tgt_res->getPosition();
                 BWAPI::Unitset us;
+                bool any_valid = false;
                 for (BWAPI::Unit gu : grp) {
-                    if (gu && gu->exists() && gu->getOrder().getID() != BWAPI::Orders::HarvestGas) us.insert(gu);
+                    if (!gu || !gu->exists()) continue;
+                    auto oid = gu->getOrder().getID();
+                    if (oid == BWAPI::Orders::HarvestGas) continue;
+                    any_valid = true;
+                    if (tgt_is_min &&
+                        (oid == BWAPI::Orders::MoveToMinerals || oid == BWAPI::Orders::WaitForMinerals ||
+                         oid == BWAPI::Orders::MiningMinerals || oid == BWAPI::Orders::ReturnMinerals)) {
+                        int64_t dx = gu->getPosition().x - rpos.x;
+                        int64_t dy = gu->getPosition().y - rpos.y;
+                        if (dx * dx + dy * dy <= 288LL * 288LL) continue;
+                    }
+                    us.insert(gu);
                 }
-                if (us.empty()) return false;
+                if (us.empty()) return any_valid;
                 return us.gather(tgt_res) || us.rightClick(tgt_res);
             };
             // Match nova_env.cpp exact 3-worker gas cap + overflow redirect to nearest visible mineral patch!
@@ -2021,14 +2067,39 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
             std::vector<std::vector<BWAPI::Unit>> chunks;
             collect_unit_groups(u, group_mode, false, chunks, act == ACT_ATTACK_MOVE);
             bool any_ok = false;
+            bool had_skipped_dup = false;
             for (const auto& grp : chunks) {
                 if (act == ACT_MOVE) {
                     BWAPI::Unitset us;
-                    for (BWAPI::Unit gu : grp) us.insert(gu);
-                    any_ok |= us.move(dst);
+                    for (BWAPI::Unit gu : grp) {
+                        if (!gu || !gu->exists()) continue;
+                        if (gu->isAttackFrame() || gu->isStartingAttack()) { had_skipped_dup = true; continue; }
+                        if (gu->getOrder().getID() == BWAPI::Orders::Move) {
+                            BWAPI::Position tp = gu->getOrderTargetPosition();
+                            int64_t dx = int64_t(tp.x) - int64_t(dst.x);
+                            int64_t dy = int64_t(tp.y) - int64_t(dst.y);
+                            if (dx * dx + dy * dy <= 96LL * 96LL) { had_skipped_dup = true; continue; }
+                        }
+                        us.insert(gu);
+                    }
+                    if (!us.empty()) any_ok |= us.move(dst);
                 } else {
                     BWAPI::Unitset us_atk, us_mov;
                     for (BWAPI::Unit gu : grp) {
+                        if (!gu || !gu->exists()) continue;
+                        if (gu->isAttackFrame() || gu->isStartingAttack()) { had_skipped_dup = true; continue; }
+                        auto cur_o = gu->getOrder().getID();
+                        // Never cancel an active combat engagement or reset BW's 15-frame AttackMove target-acquisition timer!
+                        if ((cur_o == BWAPI::Orders::AttackUnit || cur_o == BWAPI::Orders::Enum::CarrierAttack ||
+                             cur_o == BWAPI::Orders::Enum::ReaverAttack || cur_o == BWAPI::Orders::HealMove) &&
+                            gu->getOrderTarget() != nullptr) { had_skipped_dup = true; continue; }
+                        if (cur_o == BWAPI::Orders::AttackMove) {
+                            if (gu->getOrderTimer() > 0) { had_skipped_dup = true; continue; }
+                            BWAPI::Position tp = gu->getOrderTargetPosition();
+                            int64_t dx = int64_t(tp.x) - int64_t(dst.x);
+                            int64_t dy = int64_t(tp.y) - int64_t(dst.y);
+                            if (dx * dx + dy * dy <= 256LL * 256LL) { had_skipped_dup = true; continue; }
+                        }
                         int gid = gu->getType().getID();
                         // Medics (34) use AttackMove to auto-heal along path in Brood War!
                         if (gu->getType().canAttack() || gid == 34 || gid == 72 || gid == 83) us_atk.insert(gu);
@@ -2038,7 +2109,7 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
                     if (!us_mov.empty()) any_ok |= us_mov.move(dst);
                 }
             }
-            return any_ok;
+            return any_ok || had_skipped_dup;
         }
         case ACT_ATTACK_UNIT: {
             BWAPI::Unit u = get_ent(u_idx);
@@ -2047,17 +2118,26 @@ bool NovaAIModule::execute_action(const int32_t act_row[6]) {
             std::vector<std::vector<BWAPI::Unit>> chunks;
             collect_unit_groups(u, group_mode, false, chunks, true);
             bool any_ok = false;
+            bool had_skipped_dup = false;
             BWAPI::Position tpos = tgt->getPosition();
             for (const auto& grp : chunks) {
                 BWAPI::Unitset us_atk, us_med;
                 for (BWAPI::Unit gu : grp) {
+                    if (!gu || !gu->exists()) continue;
+                    if (gu->isAttackFrame() || gu->isStartingAttack()) { had_skipped_dup = true; continue; }
+                    auto cur_o = gu->getOrder().getID();
+                    if ((cur_o == BWAPI::Orders::AttackUnit || cur_o == BWAPI::Orders::Enum::CarrierAttack || cur_o == BWAPI::Orders::Enum::ReaverAttack) &&
+                        (gu->getOrderTarget() == tgt || (gu->getOrderTarget() != nullptr && gu->getOrderTimer() > 0))) {
+                        had_skipped_dup = true;
+                        continue;
+                    }
                     if (gu->getType().getID() == 34) us_med.insert(gu);
                     else us_atk.insert(gu);
                 }
                 if (!us_atk.empty()) any_ok |= us_atk.attack(tgt);
                 if (!us_med.empty()) any_ok |= us_med.attack(tpos);
             }
-            return any_ok;
+            return any_ok || had_skipped_dup;
         }
         case ACT_ABILITY: {
             if (arg < 0 || arg >= N_ABILITY) return false;
@@ -2350,7 +2430,7 @@ void NovaAIModule::onFrame() {
         if (!ort_.ready()) return;
         int f = BWAPI::Broodwar->getFrameCount();
         if (f < next_step_frame_) return;
-        next_step_frame_ = f + STEP_FRAMES;
+        next_step_frame_ = f + step_frames_;
 
         pack_obs();
         int32_t actions[6] = {0, 0, 0, 0, 0, 0};

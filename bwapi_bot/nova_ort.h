@@ -3,7 +3,9 @@
 #pragma once
 
 #include "nova_v9_tables.h"
+#ifndef NOVA_NO_ORT
 #include <onnxruntime_c_api.h>
+#endif
 
 #include <array>
 #include <cstdint>
@@ -53,6 +55,19 @@ struct NovaObs {
     }
 };
 
+#ifdef NOVA_NO_ORT
+class NovaOrtRunner {
+public:
+    bool init(const std::string&, const std::string&, uint32_t = 0, float = 1.0f) { return false; }
+    void reset_state(uint32_t = 0) {}
+    bool ready() const { return false; }
+    const std::string& last_error() const { return last_error_; }
+    bool step(NovaObs&, int32_t[6], float* = nullptr) { return false; }
+    void shutdown() {}
+private:
+    std::string last_error_ = "NOVA_NO_ORT";
+};
+#else
 class NovaOrtRunner {
 public:
     ~NovaOrtRunner() { shutdown(); }
@@ -240,5 +255,6 @@ private:
     std::array<float, RAND_U_DIM> rand_u_{};
     std::string last_error_;
 };
+#endif
 
 }  // namespace nova_bot
